@@ -9,12 +9,12 @@ function cell(row,value){const td=document.createElement('td');td.textContent=St
 function btn(label,click,cls='secondary'){const b=document.createElement('button');b.type='button';b.className=cls;b.textContent=label;b.onclick=click;return b;}
 function resetForm(){$('product-form').reset();$('product-id').value='';$('cost').value=0;$('stock').value=0;}
 async function load(){
- const [p,o]=await Promise.all([
+ const [p,o,c]=await Promise.all([
  db.from('products').select('*').order('created_at',{ascending:false}),
- db.from('orders').select('*').order('created_at',{ascending:false}).limit(300)
+ db.from('orders').select('*').order('created_at',{ascending:false}).limit(300),db.from('product_costs').select('*')
  ]);
- if(p.error||o.error)throw new Error(p.error?.message || o.error?.message);
- products=p.data;orders=o.data;
+ if(p.error||o.error||c.error)throw new Error(p.error?.message || o.error?.message || c.error?.message);
+ const prices=new Map(c.data.map(x=>[x.product_id,x.cost_price])); products=p.data.map(x=>({...x,cost_price:prices.get(x.id)??0}));orders=o.data;
  $('count-products').textContent=products.length;
  $('count-low').textContent=products.filter(x=>x.stock<=5).length;
  $('count-orders').textContent=orders.length;
@@ -38,10 +38,10 @@ async function deleteProduct(p){if(!confirm('Permanently delete '+p.name+'? This
 $('product-form').onsubmit=async e=>{
  e.preventDefault();
  const id=$('product-id').value;
- const payload={name:$('product-name').value.trim(),brand:$('brand').value.trim(),category:$('category').value,weight:$('weight').value.trim(),price:Number($('price').value),cost_price:Number($('cost').value||0),stock:Number($('stock').value),image_url:$('image').value.trim(),description:$('description').value.trim(),is_active:$('active').checked};
+ const payload={name:$('product-name').value.trim(),brand:$('brand').value.trim(),category:$('category').value,weight:$('weight').value.trim(),price:Number($('price').value),stock:Number($('stock').value),image_url:$('image').value.trim(),description:$('description').value.trim(),is_active:$('active').checked};
  if(!payload.brand||!Number.isInteger(payload.stock)){notice('Enter a brand and whole-number stock quantity',true);return;}
- const response=id?await db.from('products').update(payload).eq('id',id):await db.from('products').insert(payload);
- if(response.error){notice(response.error.message,true);return;}notice('Product saved');resetForm();await load();
+ const response=id?await db.from('products').update(payload).eq('id',id).select('id').single():await db.from('products').insert(payload).select('id').single();
+ if(response.error){notice(response.error.message,true);return;}const savedCost=await db.from('product_costs').upsert({product_id:response.data.id,cost_price:Number($('cost').value||0)});if(savedCost.error){notice('Product saved, cost update failed: '+savedCost.error.message,true);return;}notice('Product saved');resetForm();await load();
 };
 $('clear-form').onclick=resetForm;
 $('login-form').onsubmit=async e=>{e.preventDefault();const {error}=await db.auth.signInWithPassword({email:$('email').value,password:$('password').value});if(error)notice(error.message,true);else await refresh();};
